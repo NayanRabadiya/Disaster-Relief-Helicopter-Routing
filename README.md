@@ -14,7 +14,7 @@ The problem is solved using a search/optimization algorithm that assigns village
 ## Project Structure
 
 ```
-A1/
+Disaster-Relief-Helicopter-Routing/
 ├── main.cpp            # Entry point — connects I/O, solver, and timeout
 ├── structures.h        # Data structs: Helicopter, Village, Trip, Solution, State
 ├── io_handler.cpp/.h   # Input parsing and output formatting
