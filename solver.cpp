@@ -240,15 +240,15 @@ unordered_map<int, vector<Village>> randomVillageAssign(const ProblemData &probl
             int index = dist(rng);
             heli_vill_map[heli_ids[index]].push_back(village);
         }
+    }
 
-        for (auto &h : problem.helicopters)
+    // give every still-empty helicopter one random village
+    for (auto &h : problem.helicopters)
+    {
+        if (heli_vill_map[h.id].empty() && !problem.villages.empty())
         {
-            if (heli_vill_map[h.id].empty())
-            {
-                // pick a random village from the whole list
-                int v_idx = randomInt(0, (int)problem.villages.size() - 1);
-                heli_vill_map[h.id].push_back(problem.villages[v_idx]);
-            }
+            int v_idx = randomInt(0, (int)problem.villages.size() - 1);
+            heli_vill_map[h.id].push_back(problem.villages[v_idx]);
         }
     }
     return heli_vill_map;
@@ -275,7 +275,11 @@ unordered_map<int, int> randomTripAssign(const ProblemData &problem, const unord
 
         double shortest = distance_to_nearest_village(villages, helicopter.coords);
         int minTrips = 0;
-        int maxTrips = helicopter.distance_capacity / (2 * shortest);
+        int maxTrips = 0;
+        if (shortest > 0)
+            maxTrips = helicopter.distance_capacity / (2 * shortest);
+        else if (!villages.empty())
+            maxTrips = 10; // village at the depot: any small number of trips is fine
 
         if (maxTrips <= 0)
         {
@@ -387,6 +391,11 @@ vector<HelicopterPlan> make_plan(const ProblemData &problem, unordered_map<int, 
         vector<Village> &villages = heli_vill_map[h.id];
 
         vector<long> resources = resource_allocate(problem, heli_vill_map, heli_trip_map, village_needs, h.id);
+        if (resources.size() < 3)
+        {
+            plans.push_back(plan);
+            continue;
+        }
         long dry_total = resources[0];
         long peri_total = resources[1];
         long other_total = resources[2];
@@ -459,12 +468,14 @@ vector<HelicopterPlan> make_plan(const ProblemData &problem, unordered_map<int, 
                     continue;
                 }
 
-                // Temporary variables to rollback if needed
-                long tmp_dry_picked = dry_picked;
-                long tmp_peri_picked = peri_picked;
-                long tmp_other_picked = other_picked;
-                long tmp_meal_need = meal_need;
-                long tmp_other_need = other_need;
+                // Check distance limits before changing anything
+                double leg = distance(curr_location, villages[curr_vill].coords);
+                double back = distance(villages[curr_vill].coords, h.coords);
+                if ((dist_covered + leg + back > h.distance_capacity) ||
+                    (total_dist_covered_by_helicopter + leg + back > D_max))
+                {
+                    break;
+                }
 
                 Drop drop;
                 drop.village_id = vill_id;
@@ -511,40 +522,18 @@ vector<HelicopterPlan> make_plan(const ProblemData &problem, unordered_map<int, 
                     meal_need = 0;
                 }
 
-                // Update distances
-                dist_covered += distance(curr_location, villages[curr_vill].coords);
-                total_dist_covered_by_helicopter += distance(curr_location, villages[curr_vill].coords);
-                curr_location = villages[curr_vill].coords;
-
-                // Check if helicopter exceeds distance capacity
-                if ((dist_covered + distance(villages[curr_vill].coords, h.coords) > h.distance_capacity) ||
-                    (total_dist_covered_by_helicopter + distance(villages[curr_vill].coords, h.coords) > D_max))
-                {
-                    // rollback distances
-                    dist_covered -= distance(curr_location, villages[curr_vill].coords);
-                    total_dist_covered_by_helicopter -= distance(curr_location, villages[curr_vill].coords);
-                    break;
-                }
-
-                // If any resources dropped, add to trip
+                // If any resources dropped, add to trip and update distances
                 if (drop.dry_food + drop.perishable_food + drop.other_supplies > 0)
                 {
+                    dist_covered += leg;
+                    total_dist_covered_by_helicopter += leg;
+                    curr_location = villages[curr_vill].coords;
                     trip.drops.push_back(drop);
                     drop_cnt++;
                 }
                 else
                 {
-                    // rollback to previous state and move to next village
-                    dry_picked = tmp_dry_picked;
-                    peri_picked = tmp_peri_picked;
-                    other_picked = tmp_other_picked;
-                    meal_need = tmp_meal_need;
-                    other_need = tmp_other_need;
-
-                    // rollback distances
-                    dist_covered -= distance(curr_location, villages[curr_vill].coords);
-                    total_dist_covered_by_helicopter -= distance(curr_location, villages[curr_vill].coords);
-
+                    // nothing was dropped (so nothing changed), move to next village
                     curr_vill++;
                 }
 
@@ -593,8 +582,9 @@ State randomNeighbor(State &curr_state)
 {
     Solution neighbour;
 
-    unordered_map<int, vector<Village>> &heli_vill_map = curr_state.heli_vill_map;
-    unordered_map<int, int> &heli_trip_map = curr_state.heli_trip_map;
+    // copies, so the current state is not modified by the neighbour
+    unordered_map<int, vector<Village>> heli_vill_map = curr_state.heli_vill_map;
+    unordered_map<int, int> heli_trip_map = curr_state.heli_trip_map;
 
     int no_of_helicopters = curr_state.problem.helicopters.size();
     int h_id = curr_state.problem.helicopters[randomInt(0, no_of_helicopters - 1)].id;
@@ -636,7 +626,7 @@ Solution solve(const ProblemData &problem)
     // cout << "Starting solver..." << endl;
 
     Solution Champion;
-    for (unsigned long int h = 1; h < 30; h++)
+    for (int h = 1; h <= (int)problem.helicopters.size(); h++)
     {
         HelicopterPlan hp;
         hp.helicopter_id = h;
